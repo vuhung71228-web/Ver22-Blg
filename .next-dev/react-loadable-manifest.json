@@ -1,0 +1,160 @@
+{
+  "components/game/game-loading-screen.tsx -> ./tabs/battle-tab": {
+    "id": "components/game/game-loading-screen.tsx -> ./tabs/battle-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_battle-tab_tsx.js"
+    ]
+  },
+  "components/game/game-loading-screen.tsx -> ./tabs/heroes-tab": {
+    "id": "components/game/game-loading-screen.tsx -> ./tabs/heroes-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_heroes-tab_tsx.js"
+    ]
+  },
+  "components/game/game-loading-screen.tsx -> ./tabs/inventory-tab": {
+    "id": "components/game/game-loading-screen.tsx -> ./tabs/inventory-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_inventory-tab_tsx.js"
+    ]
+  },
+  "components/game/game-loading-screen.tsx -> ./tabs/raid-tab": {
+    "id": "components/game/game-loading-screen.tsx -> ./tabs/raid-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_raid-tab_tsx.js"
+    ]
+  },
+  "components/game/game-loading-screen.tsx -> ./tabs/recruit-tab": {
+    "id": "components/game/game-loading-screen.tsx -> ./tabs/recruit-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_recruit-tab_tsx.js"
+    ]
+  },
+  "components/game/game-loading-screen.tsx -> ./tabs/skill-tree-tab": {
+    "id": "components/game/game-loading-screen.tsx -> ./tabs/skill-tree-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_skill-tree-tab_tsx.js"
+    ]
+  },
+  "components/game/game-loading-screen.tsx -> ./tabs/tower-tab": {
+    "id": "components/game/game-loading-screen.tsx -> ./tabs/tower-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_tower-tab_tsx.js"
+    ]
+  },
+  "components/game/game-loading-screen.tsx -> @/lib/game/data/blessings": {
+    "id": "components/game/game-loading-screen.tsx -> @/lib/game/data/blessings",
+    "files": []
+  },
+  "components/game/game-loading-screen.tsx -> @/lib/game/data/factions": {
+    "id": "components/game/game-loading-screen.tsx -> @/lib/game/data/factions",
+    "files": []
+  },
+  "components/game/game-loading-screen.tsx -> @/lib/game/data/heroes": {
+    "id": "components/game/game-loading-screen.tsx -> @/lib/game/data/heroes",
+    "files": []
+  },
+  "components/game/game-loading-screen.tsx -> @/lib/game/data/skills": {
+    "id": "components/game/game-loading-screen.tsx -> @/lib/game/data/skills",
+    "files": []
+  },
+  "components/game/game-loading-screen.tsx -> @/lib/game/engine/combat": {
+    "id": "components/game/game-loading-screen.tsx -> @/lib/game/engine/combat",
+    "files": []
+  },
+  "components/game/game-shell.tsx -> ./tabs/battle-log-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/battle-log-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_battle-log-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/battle-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/battle-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_battle-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/blessing-pact-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/blessing-pact-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_blessing-pact-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/codex-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/codex-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_codex-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/community-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/community-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_community-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/event-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/event-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_event-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/heroes-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/heroes-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_heroes-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/inventory-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/inventory-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_inventory-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/quest-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/quest-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_quest-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/raid-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/raid-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_raid-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/recruit-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/recruit-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_recruit-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/shop-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/shop-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_shop-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/skill-tree-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/skill-tree-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_skill-tree-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/stats-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/stats-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_stats-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/tower-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/tower-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_tower-tab_tsx.js"
+    ]
+  },
+  "components/game/game-shell.tsx -> ./tabs/training-tab": {
+    "id": "components/game/game-shell.tsx -> ./tabs/training-tab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_game_tabs_training-tab_tsx.js"
+    ]
+  }
+}
