@@ -130,7 +130,7 @@ test("dynamic pricing reflects stat trade-offs accurately and correlates strongl
       equipmentInvUid: {},
     }
 
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 80; i++) {
       const rolled = rollEquipmentInstance(item)
       const inv: InventoryItem = {
         uid: `inv_${i}`,

@@ -1292,12 +1292,13 @@ export function BattleTab() {
   }
 
   const stageTierDesc =
-    currentStage <= 5 ? "Quái Thường · Khởi đầu"
-    : currentStage <= 15 ? "Quái Hiếm xuất hiện"
-    : currentStage <= 30 ? "Quái Sử Thi · Thử thách"
-    : currentStage <= 50 ? "Huyền Thoại xuất hiện"
-    : currentStage <= 70 ? "Thần Thoại & Tinh Tú"
-    : "Thiên Giới tràn ngập!"
+    currentStage <= 8 ? "Quái Thường · Khởi đầu"
+    : currentStage <= 28 ? "Quái Hiếm xuất hiện"
+    : currentStage <= 65 ? "Quái Sử Thi · Thử thách"
+    : currentStage <= 115 ? "Huyền Thoại xuất hiện"
+    : currentStage <= 180 ? "Thần Thoại & Tinh Tú"
+    : currentStage <= 250 ? "Thiên Giới tràn ngập!"
+    : "Hỗn Mang Nguyên Thủy"
 
   return (
     <div className="tab-workspace">

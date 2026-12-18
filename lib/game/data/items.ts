@@ -1,6 +1,5 @@
 import type { ItemTemplate, Rarity, ShopKind } from "@/lib/game/types"
-import { SHOP_RARITY_WEIGHTS, rarityRank } from "@/lib/game/data/rarity"
-import { getUnlockedShopMaxRarity } from "@/lib/game/progression"
+import { SHOP_RARITY_WEIGHTS } from "@/lib/game/data/rarity"
 
 // ============================================================
 // Weapons (atk / mag focused)
@@ -317,18 +316,19 @@ const ARTIFACTS: ItemTemplate[] = [
  * while keeping endgame tiers (Transcendent/Divine/Primordial) as long-term sinks.
  */
 const EQUIP_PRICE_MULT_BY_RARITY: Record<Rarity, number> = {
-  common: 1.0,
-  rare: 1.25,
-  epic: 1.5,
-  legendary: 2.2,
-  mythic: 2.5,
-  celestial: 2.0,
-  transcendent: 1.5,
-  divine: 1.25,
-  primordial: 1.0,
+  common: 0.85,
+  rare: 1.65,
+  epic: 2.4,
+  legendary: 4.0,
+  mythic: 6.2,
+  celestial: 6.8,
+  transcendent: 12.0,
+  divine: 18.5,
+  primordial: 22.5,
 }
 
 function roundNicePrice(price: number): number {
+  if (price >= 1000000) return Math.round(price / 25000) * 25000
   if (price >= 100000) return Math.round(price / 5000) * 5000
   if (price >= 10000) return Math.round(price / 500) * 500
   if (price >= 1000) return Math.round(price / 100) * 100
@@ -378,12 +378,8 @@ export function shopPool(kind: ShopKind): ItemTemplate[] {
   return POOLS[kind]
 }
 
-export function pickRandomShopItems(kind: ShopKind, count: number, clearedStage = 999): { itemId: string; stock: number }[] {
-  const maxRarity = getUnlockedShopMaxRarity(clearedStage)
-  const maxRank = rarityRank(maxRarity)
-  const fullPool = POOLS[kind]
-  const eligible = fullPool.filter((it) => rarityRank(it.rarity) <= maxRank)
-  const basePool = eligible.length > 0 ? eligible : fullPool
+export function pickRandomShopItems(kind: ShopKind, count: number, _clearedStage = 999): { itemId: string; stock: number }[] {
+  const basePool = POOLS[kind]
 
   const out: { itemId: string; stock: number }[] = []
   const pickedIds = new Set<string>()
@@ -605,28 +601,36 @@ export function pickPremiumShopItems(tier: PremiumShopTier, count: number): { it
 }
 
 // ============================================================
-// Enemy Equipment Generator
+// Enemy Equipment Generator (smooth continuous 300-stage curve)
 // ============================================================
-// Probability of an enemy having equipment in each slot, by stage bracket
-// Stretched smoothly across 200 stages: approachable 1-9, ramps steadily 10-44, 100% 3/3 at 45+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
+
 const ENEMY_EQUIP_CHANCE: Record<"weapon" | "armor" | "trinket", (stage: number) => number> = {
-  weapon:  (s) => s < 3 ? 0 : s < 12 ? 0.45 : s < 25 ? 0.72 : s < 45 ? 0.90 : 1.0,
-  armor:   (s) => s < 5 ? 0 : s < 14 ? 0.35 : s < 28 ? 0.65 : s < 45 ? 0.85 : 1.0,
-  trinket: (s) => s < 8 ? 0 : s < 18 ? 0.30 : s < 32 ? 0.60 : s < 45 ? 0.80 : 1.0,
+  weapon:  (s) => clamp01((s - 2) / 55),
+  armor:   (s) => clamp01((s - 5) / 65),
+  trinket: (s) => clamp01((s - 9) / 75),
 }
 
-// Rarity weights for enemy equipment by stage (200-stage curve aligned with enemy hero rarity)
+function bellWeight(stage: number, start: number, peakStart: number, peakEnd: number, end: number): number {
+  if (stage < start || stage > end) return 0
+  if (stage < peakStart) return (stage - start) / Math.max(1, peakStart - start)
+  if (stage <= peakEnd) return 1
+  return (end - stage) / Math.max(1, end - peakEnd)
+}
+
+// Smoothly overlapping rarity curves across 1..300+ stages (no hard brackets)
 function enemyEquipRarityWeights(stage: number): Record<Rarity, number> {
-  if (stage < 15)  return { common: 65, rare: 30, epic: 5,  legendary: 0,  mythic: 0,  celestial: 0,  transcendent: 0,  divine: 0,  primordial: 0 }
-  if (stage < 30)  return { common: 20, rare: 45, epic: 28, legendary: 7,  mythic: 0,  celestial: 0,  transcendent: 0,  divine: 0,  primordial: 0 }
-  if (stage < 50)  return { common: 5,  rare: 18, epic: 42, legendary: 28, mythic: 7,  celestial: 0,  transcendent: 0,  divine: 0,  primordial: 0 }
-  if (stage < 75)  return { common: 0,  rare: 0,  epic: 22, legendary: 42, mythic: 28, celestial: 8,  transcendent: 0,  divine: 0,  primordial: 0 }
-  if (stage < 100) return { common: 0,  rare: 0,  epic: 5,  legendary: 22, mythic: 38, celestial: 25, transcendent: 10, divine: 0,  primordial: 0 }
-  if (stage < 130) return { common: 0,  rare: 0,  epic: 0,  legendary: 6,  mythic: 22, celestial: 32, transcendent: 28, divine: 12, primordial: 0 }
-  if (stage < 160) return { common: 0,  rare: 0,  epic: 0,  legendary: 0,  mythic: 8,  celestial: 20, transcendent: 32, divine: 28, primordial: 12 }
-  if (stage < 190) return { common: 0,  rare: 0,  epic: 0,  legendary: 0,  mythic: 0,  celestial: 8,  transcendent: 22, divine: 35, primordial: 35 }
-  if (stage < 220) return { common: 0,  rare: 0,  epic: 0,  legendary: 0,  mythic: 0,  celestial: 0,  transcendent: 10, divine: 30, primordial: 60 }
-  return                  { common: 0,  rare: 0,  epic: 0,  legendary: 0,  mythic: 0,  celestial: 0,  transcendent: 0,  divine: 15, primordial: 85 }
+  return {
+    common:       stage <= 12 ? 1 : Math.max(0, 1 - (stage - 12) / 43),
+    rare:         bellWeight(stage, 8, 35, 55, 95),
+    epic:         bellWeight(stage, 30, 68, 90, 140),
+    legendary:    bellWeight(stage, 65, 110, 140, 195),
+    mythic:       bellWeight(stage, 110, 160, 190, 245),
+    celestial:    bellWeight(stage, 155, 205, 235, 280),
+    transcendent: bellWeight(stage, 195, 245, 270, 320),
+    divine:       stage >= 235 ? (stage <= 310 ? Math.min(1, (stage - 235) / 45) : Math.max(0.25, 1 - (stage - 310) / 80)) : 0,
+    primordial:   stage >= 265 ? Math.min(1.2, (stage - 265) / 50) : 0,
+  }
 }
 
 function pickEnemyEquipRarity(stage: number): Rarity {

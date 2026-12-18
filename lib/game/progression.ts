@@ -90,7 +90,7 @@ export const RARITY_XP_REQ_MULT: Record<Rarity, number> = {
  * Prevents farming Stage 1 endlessly to overlevel a hero to Lv.80+.
  */
 export function getHeroMaxLevel(accountLevel: number, clearedStage: number): number {
-  return Math.min(200, Math.max(10, 8 + clearedStage * 2 + Math.floor(accountLevel * 1.5)))
+  return Math.min(300, Math.max(10, 8 + clearedStage * 2 + Math.floor(accountLevel * 1.5)))
 }
 
 export function getHeroSkillSum(hero: OwnedHero): number {
@@ -202,17 +202,14 @@ export function resolveHeroProgressionSeal(
 }
 
 /**
- * Equipment resonance suppression when equipping an item whose rarity
- * exceeds the hero's currently unsealed effective rarity.
+ * Equipment resonance suppression removed by design:
+ * equipment always grants 100% of its rolled stats; gold cost and shop rarity weights naturally pace upgrades.
  */
 export function resolveEquipmentSuppression(
-  itemRarity: Rarity,
-  effectiveHeroRarity: Rarity,
+  _itemRarity: Rarity,
+  _effectiveHeroRarity: Rarity,
 ): number {
-  const itemIdx = rarityRank(itemRarity)
-  const heroIdx = rarityRank(effectiveHeroRarity)
-  if (itemIdx <= heroIdx) return 1
-  return Math.min(1, TIER_STAT_SCALE_REF[effectiveHeroRarity] / TIER_STAT_SCALE_REF[itemRarity])
+  return 1
 }
 
 /**
@@ -282,22 +279,18 @@ export function getTeamSlotUnlockStage(slotIndex: number): number {
 }
 
 /**
- * Progressive Normal Shop Gate:
- * Prevents Epic/Legendary+ gear from appearing in shop at Stage 1.
+ * Normal shop is unrestricted across all rarities from Stage 0;
+ * natural SHOP_RARITY_WEIGHTS and steep gold pricing pace upgrades without artificial locks.
  */
 export const SHOP_GATE_STAGE = {
-  epic: 6,
-  legendary: 18,
-  mythic: 35,
-  celestial: 55,
+  epic: 0,
+  legendary: 0,
+  mythic: 0,
+  celestial: 0,
 } as const
 
-export function getUnlockedShopMaxRarity(clearedStage: number): Rarity {
-  if (clearedStage >= SHOP_GATE_STAGE.celestial) return "primordial"
-  if (clearedStage >= SHOP_GATE_STAGE.mythic) return "mythic"
-  if (clearedStage >= SHOP_GATE_STAGE.legendary) return "legendary"
-  if (clearedStage >= SHOP_GATE_STAGE.epic) return "epic"
-  return "rare"
+export function getUnlockedShopMaxRarity(_clearedStage: number): Rarity {
+  return "primordial"
 }
 
 /** Hero summon banner costs */

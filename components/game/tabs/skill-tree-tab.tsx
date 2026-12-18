@@ -76,7 +76,7 @@ const PASSIVE_FIELD_META: {
   { key: "onKillHealPct", label: "Hồi máu khi hạ địch", fmt: "pct", color: "#6ec89a" },
   { key: "startEnergyBonus", label: "Năng lượng đầu trận", fmt: "flat", color: "#7ab6e8" },
   { key: "ultimateCdReduce", label: "Giảm hồi chiêu", fmt: "flat", color: "#7ab6e8" },
-  { key: "allyDeathAtkBonus", label: "Công/đồng đội ngã", fmt: "flat", color: "#e8a87c" },
+  { key: "allyDeathAtkBonus", label: "Công/đồng đội ngã", fmt: "pct100", color: "#e8a87c" },
   { key: "tankRetaliatePct", label: "Tỉ lệ phản đòn", fmt: "pct100", color: "#6ec89a" },
   { key: "retaliateDmgPct", label: "ST phản đòn", fmt: "pct", color: "#6ec89a" },
   { key: "spellbladeBonus", label: "Ma Kiếm", fmt: "pct", color: "#7ab6e8" },

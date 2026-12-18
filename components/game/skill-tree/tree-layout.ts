@@ -137,8 +137,12 @@ export function getNodeQuickSummary(node: SkillTreeNode): string {
   if (p.regenPct) parts.push(`+${Math.round(p.regenPct * 100)}% Hồi/lượt`)
   if (p.shieldPct) parts.push(`Khiên ${Math.round(p.shieldPct * 100)}%`)
   if (p.onKillHealPct) parts.push(`Hồi ${Math.round(p.onKillHealPct * 100)}% khi hạ`)
-  if (p.tankRetaliatePct) parts.push(`Phản ${p.tankRetaliatePct}%`)
-  if (p.allyDeathAtkBonus) parts.push(`+${p.allyDeathAtkBonus} Công/đồng đội ngã`)
+  if (p.tankRetaliatePct) {
+    const dmgTxt = p.retaliateDmgPct ? ` (${Math.round(p.retaliateDmgPct * 100)}% ST)` : ""
+    parts.push(`Phản ${p.tankRetaliatePct}%${dmgTxt}`)
+  }
+  if (p.spellbladeBonus) parts.push(`+${Math.round(p.spellbladeBonus * 100)}% Ma Kiếm`)
+  if (p.allyDeathAtkBonus) parts.push(`+${p.allyDeathAtkBonus}% Công/đồng đội ngã`)
   if (p.itemSynergyBonus) parts.push(`+${Math.round(p.itemSynergyBonus * 100)}% Trang bị`)
   if (p.goldBonusPct) parts.push(`+${Math.round(p.goldBonusPct * 100)}% Vàng`)
   if (p.xpBonusPct) parts.push(`+${Math.round(p.xpBonusPct * 100)}% Kinh nghiệm`)

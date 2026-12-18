@@ -6,6 +6,9 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
   images: {
     unoptimized: true,
   },
@@ -13,11 +16,23 @@ const nextConfig = {
   compress: true,
   // Reduce bundle size: remove source maps in production
   productionBrowserSourceMaps: false,
+  outputFileTracingExcludes: {
+    '*': [
+      './.next-dev/**/*',
+      './.playwright-cli/**/*',
+      './public/**/*',
+      './src/assets/**/*',
+      './supabase/**/*',
+      './**/*.test.ts',
+    ],
+  },
   // Experimental perf: package import optimization + memory cap for 4GB container
   experimental: {
     optimizePackageImports: ['lucide-react', '@radix-ui/react-tabs'],
     webpackMemoryOptimizations: true,
-    cpus: 1,
+    webpackBuildWorker: true,
+    staticGenerationMaxConcurrency: 2,
+    staticGenerationMinPagesPerWorker: 100,
   },
 }
 

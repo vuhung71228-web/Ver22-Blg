@@ -2,8 +2,9 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { HEROES, HEROES_BY_ID } from "./data/heroes"
 import { ITEMS, ITEMS_BY_ID, pickRandomShopItems, SHOP_STOCK_COUNT } from "./data/items"
-import { DIG_RATES, HERO_GACHA_RATES, rarityRank } from "./data/rarity"
-import { computeHeroStats, xpToNextLevel } from "./engine/combat"
+import { DIG_RATES, HERO_GACHA_RATES, RARITY_ORDER } from "./data/rarity"
+import { SKILL_TREE, computeSkillTreePassives } from "./data/skill-tree"
+import { buildCombatState, computeEnemyTeamPower, computeHeroStats, computeSynergies, generateEnemyTeam, performSkill, syncUnitDeaths, xpToNextLevel } from "./engine/combat"
 import {
   applyBannerGateToRates,
   getHeroMaxLevel,
@@ -19,7 +20,7 @@ import {
   SUMMON_COST_GEM,
   SUMMON_COST_GOLD,
 } from "./progression"
-import type { OwnedHero } from "./types"
+import type { GameState, OwnedHero } from "./types"
 
 function makeHero(templateId: string, overrides: Partial<OwnedHero> = {}): OwnedHero {
   return {
@@ -146,25 +147,31 @@ test("Astral Gate blocks Mythic/Celestial before stages 10 and 25 while preservi
   assert.ok(Math.abs(sumDig - Object.values(DIG_RATES).reduce((a, b) => a + b, 0)) < 1e-9)
 })
 
-test("Over-tier equipment stats are suppressed when hero effective rarity is lower", () => {
-  const celWeapon = ITEMS.find((i) => i.kind === "equip" && i.slot === "weapon" && rarityRank(i.rarity) >= rarityRank("mythic"))
-  assert.ok(celWeapon, "Expected a mythic+ weapon in ITEMS")
-  assert.ok(resolveEquipmentSuppression(celWeapon!.rarity, "rare") < 0.5)
+test("Equipment stats apply at full 100% effectiveness without suppression", () => {
+  const mythicWeapon = ITEMS.find((i) => i.kind === "equip" && i.slot === "weapon" && i.rarity === "mythic" && (i.stats?.crit || i.stats?.atk || i.stats?.spd))
+  assert.ok(mythicWeapon, "Expected a mythic weapon with flat stats in ITEMS")
+  assert.equal(resolveEquipmentSuppression(mythicWeapon!.rarity, "common"), 1)
+  assert.equal(resolveEquipmentSuppression("primordial", "common"), 1)
   assert.equal(resolveEquipmentSuppression("rare", "rare"), 1)
 
   const ctxEarly = { clearedStage: 0, accountLevel: 1 }
-  const ctxLate = { clearedStage: 70, accountLevel: 40 }
-  const celBare = makeHero(celestialTpl.id, { level: 50, skillLevels: [4, 4, 4] })
-  const celArmed = makeHero(celestialTpl.id, { level: 50, skillLevels: [4, 4, 4], equipment: { weapon: celWeapon!.id } })
+  const celBare = makeHero(celestialTpl.id, { level: 1, skillLevels: [1, 1, 1] })
+  const celArmed = makeHero(celestialTpl.id, { level: 1, skillLevels: [1, 1, 1], equipment: { weapon: mythicWeapon!.id } })
 
   const bareEarly = computeHeroStats(celBare, celestialTpl, undefined, ctxEarly)
   const armedEarly = computeHeroStats(celArmed, celestialTpl, undefined, ctxEarly)
-  const bareLate = computeHeroStats(celBare, celestialTpl, undefined, ctxLate)
-  const armedLate = computeHeroStats(celArmed, celestialTpl, undefined, ctxLate)
 
-  const gainEarly = (armedEarly.atk - bareEarly.atk) + (armedEarly.mag - bareEarly.mag) + (armedEarly.hp - bareEarly.hp)
-  const gainLate = (armedLate.atk - bareLate.atk) + (armedLate.mag - bareLate.mag) + (armedLate.hp - bareLate.hp)
-  assert.ok(gainEarly < gainLate, `Expected early over-tier weapon gain (${gainEarly}) < late unsealed gain (${gainLate})`)
+  // Secondary flat stats (like crit/critDmg/spd/lifesteal) are unaffected by hero base scaling and receive 100% full roll
+  for (const key of ["crit", "critDmg", "spd", "lifesteal"] as const) {
+    const flatVal: number = mythicWeapon!.stats?.[key] ?? 0
+    if (flatVal > 0) {
+      assert.equal(
+        armedEarly[key] - bareEarly[key],
+        flatVal,
+        `Expected unsuppressed ${key} bonus (${flatVal}), got ${armedEarly[key] - bareEarly[key]}`,
+      )
+    }
+  }
 })
 
 test("Team slots unlock progressively across campaign milestones", () => {
@@ -180,13 +187,11 @@ test("Team slots unlock progressively across campaign milestones", () => {
   assert.equal(getTeamSlotUnlockStage(5), 15)
 })
 
-test("Shop stock slots are trimmed and normal shop rarity respects stage gate", () => {
+test("Shop stock slots are trimmed and all equipment rarities are unlocked from stage 0", () => {
   assert.deepEqual(SHOP_STOCK_COUNT, { weapon: 4, armor: 4, trinket: 4, potion: 6 })
-  assert.equal(getUnlockedShopMaxRarity(0), "rare")
-  assert.equal(getUnlockedShopMaxRarity(6), "epic")
-  assert.equal(getUnlockedShopMaxRarity(18), "legendary")
-  assert.equal(getUnlockedShopMaxRarity(35), "mythic")
-  assert.equal(getUnlockedShopMaxRarity(55), "primordial")
+  assert.equal(getUnlockedShopMaxRarity(0), "primordial")
+  assert.equal(getUnlockedShopMaxRarity(6), "primordial")
+  assert.equal(getUnlockedShopMaxRarity(100), "primordial")
 
   for (let i = 0; i < 10; i++) {
     const stock0 = pickRandomShopItems("weapon", SHOP_STOCK_COUNT.weapon, 0)
@@ -194,7 +199,8 @@ test("Shop stock slots are trimmed and normal shop rarity respects stage gate", 
     for (const entry of stock0) {
       const item = ITEMS_BY_ID[entry.itemId]
       assert.ok(item)
-      assert.ok(rarityRank(item.rarity) <= rarityRank("rare"), `Unexpected rarity ${item.rarity} at stage 0`)
+      assert.equal(item.kind, "equip")
+      assert.equal(item.slot, "weapon")
     }
   }
 
@@ -203,8 +209,210 @@ test("Shop stock slots are trimmed and normal shop rarity respects stage gate", 
   for (const entry of potion0) {
     const item = ITEMS_BY_ID[entry.itemId]
     assert.ok(item)
-    assert.ok(rarityRank(item.rarity) <= rarityRank("rare"), `Unexpected potion rarity ${item.rarity} at stage 0`)
+    assert.equal(item.kind, "potion")
   }
+})
+
+test("Equipment 9-tier gold pricing keeps steep gaps so stacking lower-tier items beats 1 higher-tier item", () => {
+  const avgPrices: number[] = []
+  for (const rarity of RARITY_ORDER) {
+    const equips = ITEMS.filter((i) => i.kind === "equip" && i.rarity === rarity)
+    assert.ok(equips.length > 0, `Missing equip items for ${rarity}`)
+    const avg = equips.reduce((s, i) => s + i.basePrice, 0) / equips.length
+    avgPrices.push(avg)
+  }
+
+  for (let i = 1; i < avgPrices.length; i++) {
+    const ratio = avgPrices[i] / avgPrices[i - 1]
+    assert.ok(
+      ratio >= 2.5,
+      `Expected price step ${RARITY_ORDER[i - 1]} -> ${RARITY_ORDER[i]} >= 2.5x, got ${ratio.toFixed(2)}x`,
+    )
+  }
+  // Common -> Rare gap must be wide enough for multiple common purchases before upgrading
+  assert.ok(avgPrices[1] / avgPrices[0] >= 5.0, `Expected Rare/Common price ratio >= 5.0x, got ${(avgPrices[1] / avgPrices[0]).toFixed(2)}x`)
+})
+
+test("300-stage enemy progression grows continuously without extreme 5-stage cliff spikes", () => {
+  const sampleMeanPower = (stage: number, trials = 24) => {
+    let total = 0
+    for (let t = 0; t < trials; t++) {
+      total += computeEnemyTeamPower(generateEnemyTeam(stage))
+    }
+    return total / trials
+  }
+
+  const p1 = sampleMeanPower(1)
+  const p20 = sampleMeanPower(20)
+  const p60 = sampleMeanPower(60)
+  const p120 = sampleMeanPower(120)
+  const p200 = sampleMeanPower(200)
+  const p300 = sampleMeanPower(300)
+
+  assert.ok(p20 > p1 * 1.5, `S20 (${p20.toFixed(0)}) should clearly exceed S1 (${p1.toFixed(0)})`)
+  assert.ok(p60 > p20 * 1.5, `S60 (${p60.toFixed(0)}) should clearly exceed S20 (${p20.toFixed(0)})`)
+  assert.ok(p120 > p60 * 1.4, `S120 (${p120.toFixed(0)}) should clearly exceed S60 (${p60.toFixed(0)})`)
+  assert.ok(p200 > p120 * 1.4, `S200 (${p200.toFixed(0)}) should clearly exceed S120 (${p120.toFixed(0)})`)
+  assert.ok(p300 > p200 * 1.3, `S300 (${p300.toFixed(0)}) should clearly exceed S200 (${p200.toFixed(0)})`)
+
+  // Hero level cap supports full 300-stage campaign
+  assert.equal(getHeroMaxLevel(200, 300), 300)
+})
+
+test("Stage scaling does not inflate enemy or reserve SPD at high stages", () => {
+  const playerHero = makeHero(rareTpl.id, { level: 50, skillLevels: [3, 3, 3] })
+  // Non-storm hero without gear or blessings so expected SPD equals hero base SPD
+  const fixedEnemyTpl = HEROES.find((h) => !(h.origins ?? []).includes("storm") && h.role === "warrior")!
+  const cachedEnemy = [makeHero(fixedEnemyTpl.id, { uid: "e_fixed_1", level: 270 })]
+  const baseExpected = computeHeroStats(cachedEnemy[0], fixedEnemyTpl)
+
+  const stubState = {
+    gold: 0,
+    gems: 0,
+    blessingShards: 0,
+    pactShards: 0,
+    level: 200,
+    xp: 0,
+    statPoints: 0,
+    skillPoints: 0,
+    playerStats: { attackBonus: 0, defenseBonus: 0, hpBonus: 0, magicBonus: 0, speedBonus: 0, critBonus: 0 },
+    skillTree: { nodes: {} },
+    heroes: [playerHero],
+    inventory: [],
+    team: [playerHero.uid, null, null, null, null, null],
+    teamRows: ["front", "front", "back", "back", "back", "back"],
+    teamReserve: [null, null, null, null],
+    teamReserveRows: ["front", "front", "back", "back"],
+    highestStage: 300,
+    currentStage: 300,
+    clearedStage: 299,
+    notifications: [],
+    combat: null,
+    cachedEnemyTeam: cachedEnemy,
+    scoutedStage: 300,
+    totalRolls: 0,
+    totalDigs: 0,
+    battlesWon: 0,
+    raidBattlesUsed: 0,
+    raidResetAtBattle: 5,
+    towerState: null,
+    towerRecord: 0,
+    towerClaimedMilestones: [],
+    questState: { active: [], completed: [], lastRefreshed: 0, killStreak: 0, noDeathStreak: 0, consecutiveWins: 0 },
+    shopStock: {
+      weapon: { items: [], refreshedAt: 0, dayNumber: 1 },
+      armor: { items: [], refreshedAt: 0, dayNumber: 1 },
+      trinket: { items: [], refreshedAt: 0, dayNumber: 1 },
+      potion: { items: [], refreshedAt: 0, dayNumber: 1 },
+    },
+    activeEvents: [],
+    daysSinceLastEvent: 0,
+    currentDay: 1,
+    dayStartedAt: Date.now(),
+    luckBuff: null,
+    autoSellRarities: [],
+    gachaPity: { gemSinceLegendary: 0, gemSinceMythic: 0, goldSinceEpic: 0 },
+    battleHistory: [],
+  } as unknown as GameState
+
+  const cs = buildCombatState(stubState)
+  const mainEnemy = cs.units.find((u) => u.side === "enemy")!
+  // Core stats scale strongly (+415% at S300 * 1.65), while SPD remains unscaled by enemyPctBonus
+  assert.ok(mainEnemy.stats.atk > baseExpected.atk * 4, "Enemy ATK must still scale with stage")
+  assert.equal(mainEnemy.stats.spd, baseExpected.spd, "Main enemy SPD must not receive stage % bonus")
+
+  // Verify generated Stage 300 enemies (main + reserve) also stay at realistic unscaled SPD
+  const csGenerated = buildCombatState({ ...stubState, cachedEnemyTeam: null })
+  const maxGeneratedSpd = Math.max(
+    ...csGenerated.units.filter((u) => u.side === "enemy").map((u) => u.stats.spd),
+    ...csGenerated.enemyReserveUnits.map((u) => u.stats.spd),
+  )
+  assert.ok(maxGeneratedSpd < 280, `Expected unscaled S300 enemy max SPD < 280, got ${maxGeneratedSpd}`)
+})
+
+test("Skill tree HP and enemy stage HP are preserved when Origin/Role synergies are active", () => {
+  // Pick 2 warriors for player (activates Warrior synergy) and 2 warriors for enemy (activates Warrior synergy)
+  const warriors = HEROES.filter((h) => h.role === "warrior")
+  assert.ok(warriors.length >= 3, "Need at least 3 warrior templates")
+  const p1 = makeHero(warriors[0].id, { uid: "p1", level: 100, skillLevels: [3, 3, 3] })
+  const p2 = makeHero(warriors[1].id, { uid: "p2", level: 100, skillLevels: [3, 3, 3] })
+  const pRes = makeHero(warriors[2].id, { uid: "p_res", level: 100, skillLevels: [3, 3, 3] })
+  assert.ok(computeSynergies([warriors[0], warriors[1]]).length > 0, "Player warriors should trigger synergy")
+
+  const e1 = makeHero(warriors[0].id, { uid: "e1", level: 270 })
+  const e2 = makeHero(warriors[1].id, { uid: "e2", level: 270 })
+  assert.ok(computeSynergies([warriors[0], warriors[1]]).length > 0, "Enemy warriors should trigger synergy")
+
+  const fullNodes: Record<string, number> = {}
+  for (const n of SKILL_TREE) fullNodes[n.id] = n.maxRank
+
+  const baseStub = {
+    gold: 0,
+    gems: 0,
+    blessingShards: 0,
+    pactShards: 0,
+    level: 200,
+    xp: 0,
+    statPoints: 0,
+    skillPoints: 0,
+    playerStats: { attackBonus: 0, defenseBonus: 0, hpBonus: 0, magicBonus: 0, speedBonus: 0, critBonus: 0 },
+    skillTree: { nodes: {} },
+    heroes: [p1, p2, pRes],
+    inventory: [],
+    team: [p1.uid, p2.uid, null, null, null, null],
+    teamRows: ["front", "front", "back", "back", "back", "back"],
+    teamReserve: [pRes.uid, null, null, null],
+    teamReserveRows: ["front", "front", "back", "back"],
+    highestStage: 300,
+    currentStage: 300,
+    clearedStage: 299,
+    notifications: [],
+    combat: null,
+    cachedEnemyTeam: [e1, e2],
+    scoutedStage: 300,
+    totalRolls: 0,
+    totalDigs: 0,
+    battlesWon: 0,
+    raidBattlesUsed: 0,
+    raidResetAtBattle: 5,
+    towerState: null,
+    towerRecord: 0,
+    towerClaimedMilestones: [],
+    questState: { active: [], completed: [], lastRefreshed: 0, killStreak: 0, noDeathStreak: 0, consecutiveWins: 0 },
+    shopStock: {
+      weapon: { items: [], refreshedAt: 0, dayNumber: 1 },
+      armor: { items: [], refreshedAt: 0, dayNumber: 1 },
+      trinket: { items: [], refreshedAt: 0, dayNumber: 1 },
+      potion: { items: [], refreshedAt: 0, dayNumber: 1 },
+    },
+    activeEvents: [],
+    daysSinceLastEvent: 0,
+    currentDay: 1,
+    dayStartedAt: Date.now(),
+    luckBuff: null,
+    autoSellRarities: [],
+    gachaPity: { gemSinceLegendary: 0, gemSinceMythic: 0, goldSinceEpic: 0 },
+    battleHistory: [],
+  } as unknown as GameState
+
+  const csNoTree = buildCombatState(baseStub)
+  const csWithTree = buildCombatState({ ...baseStub, skillTree: { nodes: fullNodes } })
+
+  const pNoTree = csNoTree.units.find((u) => u.side === "player")!
+  const pWithTree = csWithTree.units.find((u) => u.side === "player")!
+  const resNoTree = csNoTree.reserveUnits[0]!
+  const resWithTree = csWithTree.reserveUnits[0]!
+
+  // Max tree grants +513% HP (6.13x before synergy) -> with additive synergy still > 4.5x
+  assert.ok(pWithTree.hpMax > pNoTree.hpMax * 4.5, `Expected Skill Tree HP with active synergy > 4.5x (${pWithTree.hpMax} vs ${pNoTree.hpMax})`)
+  assert.equal(pWithTree.hpMax, pWithTree.stats.hp, "Player hpMax must stay synced with stats.hp")
+  assert.ok(resWithTree.hpMax > resNoTree.hpMax * 4.5, `Expected reserve Skill Tree HP with active synergy > 4.5x (${resWithTree.hpMax} vs ${resNoTree.hpMax})`)
+
+  // Stage 300 enemyPctBonus is +415% (5.15x) — verify enemy keeps stage HP even with active Warrior synergy
+  const eUnit = csWithTree.units.find((u) => u.side === "enemy")!
+  const eBase = computeHeroStats(e1, warriors[0])
+  assert.ok(eUnit.hpMax > eBase.hp * 4.5, `Expected S300 enemy HP (${eUnit.hpMax}) to keep +415% stage scaling over base (${eBase.hp})`)
+  assert.equal(eUnit.hpMax, eUnit.stats.hp, "Enemy hpMax must stay synced with stats.hp")
 })
 
 test("Summon costs reflect anti-snowball early tuning", () => {
@@ -320,3 +528,101 @@ test("MOBA-style level growth preserves role identity and controls rarity power 
   const avgHpGrowth = hpGrowthByRarity.reduce((a, b) => a + b, 0) / hpGrowthByRarity.length
   assert.ok(spread / avgHpGrowth < 0.15, `Expected uniform HP growth spread < 15% across rarities, got ${((spread / avgHpGrowth) * 100).toFixed(1)}%`)
 })
+
+test("Skill tree main branches share 64-pt parity and stay within combat engine caps", () => {
+  const mainBranches = [
+    "berserker", "paladin", "elementalist", "chronomancer",
+    "phantom", "druid", "warlock", "commander",
+  ] as const
+
+  for (const branch of mainBranches) {
+    const nodes = SKILL_TREE.filter((n) => n.branch === branch)
+    const totalPts = nodes.reduce((s, n) => s + n.maxRank * n.cost, 0)
+    assert.equal(totalPts, 64, `Expected ${branch} to cost 64 pts, got ${totalPts}`)
+
+    const rankMap: Record<string, number> = {}
+    for (const n of nodes) rankMap[n.id] = n.maxRank
+    const p = computeSkillTreePassives(rankMap)
+    assert.ok(p.startEnergyBonus <= 100, `${branch} startEnergyBonus (${p.startEnergyBonus}) must not exceed ENERGY_MAX=100`)
+    assert.ok(p.ultimateCdReduce <= 4, `${branch} ultimateCdReduce (${p.ultimateCdReduce}) must stay within cooldown limits`)
+    assert.ok(p.evaBonus <= 60, `${branch} evaBonus (${p.evaBonus}) must leave room below 70% cap`)
+    assert.ok(p.tankRetaliatePct <= 80, `${branch} tankRetaliatePct (${p.tankRetaliatePct}) must stay below 100%`)
+    assert.ok(p.allyDeathAtkMax <= 6, `${branch} allyDeathAtkMax (${p.allyDeathAtkMax}) must not inflate stacks`)
+  }
+
+  // Full maxed tree caps check
+  const allMax: Record<string, number> = {}
+  for (const n of SKILL_TREE) allMax[n.id] = n.maxRank
+  const fullP = computeSkillTreePassives(allMax)
+  assert.ok(fullP.evaBonus < 70, `Max tree evaBonus (${fullP.evaBonus}) must remain < 70% cap`)
+  assert.ok(fullP.tankRetaliatePct <= 100, `Max tree tankRetaliatePct (${fullP.tankRetaliatePct}) must be <= 100%`)
+  assert.equal(fullP.allyDeathAtkMax, 6, "allyDeathAtkMax must stay capped at 6 stacks across nodes")
+  assert.equal(fullP.ultimateCdReduce, 3, "ultimateCdReduce across tree must equal 3 turns")
+})
+
+test("Skill tree itemSynergyBonus, % allyDeathAtkBonus, and ultimateCdReduce are active in combat", () => {
+  const equipWeapon = ITEMS.find((i) => i.kind === "equip" && i.slot === "weapon" && (i.stats?.atk ?? 0) > 0)!
+  const mages = HEROES.filter((h) => h.role === "mage" && h.id !== rareTpl.id)
+  const p1 = makeHero(rareTpl.id, { uid: "p_carry", level: 100, skillLevels: [4, 4, 4], equipment: { weapon: equipWeapon.id } })
+  const p2 = makeHero(mages[0].id, { uid: "p_ally", level: 100, skillLevels: [4, 4, 4] })
+  const enemy = makeHero(rareTpl.id, { uid: "e1", level: 100 })
+
+  const bareHero = makeHero(rareTpl.id, { uid: "p_bare", level: 100, skillLevels: [4, 4, 4] })
+  const bareStats = computeHeroStats(bareHero, rareTpl)
+  const armedStatsNoSyn = computeHeroStats(p1, rareTpl, undefined, undefined, 0)
+  const armedStatsWithSyn = computeHeroStats(p1, rareTpl, undefined, undefined, 0.20)
+  const gearGainBase = armedStatsNoSyn.atk - bareStats.atk
+  const gearGainBoosted = armedStatsWithSyn.atk - bareStats.atk
+  assert.ok(gearGainBoosted > gearGainBase * 1.15, `Expected +20% itemSynergyBonus to boost gear ATK gain (${gearGainBoosted} vs ${gearGainBase})`)
+
+  // Test % allyDeathAtkBonus and ultimateCdReduce in actual combat state
+  const stubState = {
+    gold: 0, gems: 0, blessingShards: 0, pactShards: 0, level: 150, xp: 0,
+    statPoints: 0, skillPoints: 0,
+    playerStats: { attackBonus: 0, defenseBonus: 0, hpBonus: 0, magicBonus: 0, speedBonus: 0, critBonus: 0 },
+    skillTree: { nodes: { nexus: 1, ber_war_cry: 3, chr_rewind: 1, chr_timestop: 1 } }, // +3% ATK/allyDeath (max 6), -2 CD
+    heroes: [p1, p2],
+    inventory: [],
+    team: [p1.uid, p2.uid, null, null, null, null],
+    teamRows: ["front", "back", "back", "back", "back", "back"],
+    teamReserve: [null, null, null, null],
+    teamReserveRows: ["front", "front", "back", "back"],
+    highestStage: 100, currentStage: 100, clearedStage: 99,
+    notifications: [], combat: null, cachedEnemyTeam: [enemy], scoutedStage: 100,
+    totalRolls: 0, totalDigs: 0, battlesWon: 0, raidBattlesUsed: 0, raidResetAtBattle: 5,
+    towerState: null, towerRecord: 0, towerClaimedMilestones: [],
+    questState: { active: [], completed: [], lastRefreshed: 0, killStreak: 0, noDeathStreak: 0, consecutiveWins: 0 },
+    shopStock: {
+      weapon: { items: [], refreshedAt: 0, dayNumber: 1 },
+      armor: { items: [], refreshedAt: 0, dayNumber: 1 },
+      trinket: { items: [], refreshedAt: 0, dayNumber: 1 },
+      potion: { items: [], refreshedAt: 0, dayNumber: 1 },
+    },
+    activeEvents: [], daysSinceLastEvent: 0, currentDay: 1, dayStartedAt: Date.now(),
+    luckBuff: null, autoSellRarities: [],
+    gachaPity: { gemSinceLegendary: 0, gemSinceMythic: 0, goldSinceEpic: 0 },
+    battleHistory: [],
+  } as unknown as GameState
+
+  const cs = buildCombatState(stubState)
+  const carry = cs.units.find((u) => u.side === "player" && u.templateId === rareTpl.id)!
+  const ally = cs.units.find((u) => u.side === "player" && u.templateId === mages[0].id)!
+  const tgt = cs.units.find((u) => u.side === "enemy")!
+  const initAtk = carry.stats.atk
+
+  // Simulate ally dying -> carry gains +3% of initial ATK (not tiny flat +20)
+  ally.hp = 0
+  syncUnitDeaths(cs, tgt)
+  const atkDelta = carry.stats.atk - initAtk
+  assert.ok(atkDelta >= Math.floor(initAtk * 0.025), `Expected % allyDeathAtkBonus gain ~3% of ${initAtk}, got +${atkDelta}`)
+
+  // Simulate casting ultimate (cooldown > 2) -> ultimateCdReduce (2) reduces assigned cooldown by 2 (floored at 1)
+  const ultIdx = 2
+  const baseUltCd = carry.skills[ultIdx].cooldown
+  carry.energy = carry.energyMax
+  performSkill(cs, carry, ultIdx, tgt.uid)
+  if (baseUltCd > 0) {
+    assert.equal(carry.cooldowns[ultIdx], Math.max(1, baseUltCd - 2), `Expected ultimate CD reduced from ${baseUltCd} by 2`)
+  }
+})
+

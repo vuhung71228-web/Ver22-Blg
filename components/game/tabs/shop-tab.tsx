@@ -8,9 +8,7 @@ import {
   getEventPriceMultiplier,
   applyBannerGateToRates,
   getUnlockedSummonMaxRarity,
-  getUnlockedShopMaxRarity,
   SUMMON_GATE_STAGE,
-  SHOP_GATE_STAGE,
 } from "@/lib/game/state/store"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -127,23 +125,11 @@ export function ShopTab() {
 function ShopGrid({ kind, title }: { kind: ShopKind; title: string }) {
   const stock = useGameSelector(s => s.shopStock?.[kind])
   const gold = useGameSelector(s => s.gold)
-  const clearedStage = useGameSelector(s => s.clearedStage ?? 0)
   const { buyShopItem } = useGameActions()
   const { playSound } = useSound()
   const { currentDay, countdown } = useDayClock()
   const _activeEvents = useGameSelector(s => s.activeEvents ?? [])
   const state = { activeEvents: _activeEvents } as any
-  const maxShopRarity = getUnlockedShopMaxRarity(clearedStage)
-  const nextShopGate =
-    clearedStage < SHOP_GATE_STAGE.epic
-      ? { rarity: "epic" as const, stage: SHOP_GATE_STAGE.epic }
-      : clearedStage < SHOP_GATE_STAGE.legendary
-      ? { rarity: "legendary" as const, stage: SHOP_GATE_STAGE.legendary }
-      : clearedStage < SHOP_GATE_STAGE.mythic
-      ? { rarity: "mythic" as const, stage: SHOP_GATE_STAGE.mythic }
-      : clearedStage < SHOP_GATE_STAGE.celestial
-      ? { rarity: "celestial" as const, stage: SHOP_GATE_STAGE.celestial }
-      : null
 
   if (!stock) {
     return (
@@ -165,17 +151,9 @@ function ShopGrid({ kind, title }: { kind: ShopKind; title: string }) {
           <CardTitle className="font-fantasy text-sm flex items-center gap-2">
             <ShoppingBag className="size-4" />
             {title}
-            <span className={cn("text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded border border-border bg-card/60", RARITY_TEXT_CLASS[maxShopRarity])}>
-              Tối đa {RARITY_LABEL[maxShopRarity]}
-            </span>
           </CardTitle>
           <div className="text-[11px] text-muted-foreground">
             Ngày {currentDay} · Tự làm mới sau <span className="font-mono font-bold text-primary tabular-nums">{countdown}</span>
-            {nextShopGate && (
-              <span className="ml-2 text-amber-300/90">
-                · Mở {RARITY_LABEL[nextShopGate.rarity]} sau ải {nextShopGate.stage}
-              </span>
-            )}
           </div>
         </div>
       </CardHeader>

@@ -21,6 +21,7 @@ import {
   _setStpCache,
   applyAncientCdr,
   applyCrossTeamStartEffects,
+  applySkillTreeToPlayerUnit,
   applyStartOfBattleEffects,
   applySynergyToUnit,
   computeSynergies,
@@ -105,7 +106,7 @@ function buildTrainingPlayerSquad(
         : entry.owned
       // Omit progression seal cap when user explicitly tests a custom level in Training Room
       const progCtx = lvlOverride !== null ? undefined : progression
-      const built = ownedToUnit(heroInput, "player", playerBonuses, progCtx, state.inventory)
+      const built = ownedToUnit(heroInput, "player", playerBonuses, progCtx, state.inventory, stp.itemSynergyBonus ?? 0)
       const row: BattleRow = tpl?.range === "melee" ? "front" : entry.row
       const u: BattleUnit = {
         ...built,
@@ -115,34 +116,7 @@ function buildTrainingPlayerSquad(
         sourceOwnedUid: entry.sourceOwnedUid,
         trainingLevelOverride: lvlOverride,
       }
-      const totalAtkPct = stp.atkPct + (stp.teamAtkPct ?? 0)
-      const totalMagPct = stp.magPct + (stp.teamMagPct ?? 0)
-      const totalHpPct  = stp.hpPct  + (stp.teamHpPct  ?? 0)
-      u.stats = {
-        ...u.stats,
-        atk:       Math.round(u.stats.atk  * (1 + totalAtkPct)),
-        mag:       Math.round(u.stats.mag  * (1 + totalMagPct)),
-        def:       Math.round(u.stats.def  * (1 + stp.defPct)),
-        res:       Math.round(u.stats.res  * (1 + stp.defPct * 0.5)),
-        critDmg:   u.stats.critDmg + stp.critDmgBonus,
-        lifesteal: u.stats.lifesteal + stp.lifeStealBonus,
-        eva:       u.stats.eva + stp.evaBonus,
-      }
-      u.hpMax = Math.round(u.hpMax * (1 + totalHpPct))
-      u.hp = u.hpMax
-      if (stp.spellbladeBonus > 0) {
-        u.stats.atk = Math.round(u.stats.atk + u.stats.mag * stp.spellbladeBonus)
-      }
-      if (stp.startEnergyBonus > 0) {
-        u.energy = Math.min(u.energyMax, u.energy + stp.startEnergyBonus)
-      }
-      if ((stp.shieldPct ?? 0) > 0) {
-        u.statuses.push({ id: uid(), name: "Khiên Kỹ Năng", kind: "shield", value: stp.shieldPct, turns: 999 })
-      }
-      if ((stp.regenPct ?? 0) > 0) {
-        u.statuses.push({ id: uid(), name: "Tái Sinh Kỹ Năng", kind: "regen", value: stp.regenPct, turns: 999 })
-      }
-      return u
+      return applySkillTreeToPlayerUnit(u, stp)
     })
     .map((u) => applySynergyToUnit(u, playerSyn))
 

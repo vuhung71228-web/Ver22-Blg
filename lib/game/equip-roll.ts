@@ -146,6 +146,7 @@ function getPassiveValueShare(item: ItemTemplate): number {
 
 export function roundDynamicPrice(price: number): number {
   if (!Number.isFinite(price) || price <= 0) return 10
+  if (price >= 1000000) return Math.max(10, Math.round(price / 5000) * 5000)
   if (price >= 100000) return Math.max(10, Math.round(price / 500) * 500)
   if (price >= 10000) return Math.max(10, Math.round(price / 100) * 100)
   if (price >= 1000) return Math.max(10, Math.round(price / 25) * 25)

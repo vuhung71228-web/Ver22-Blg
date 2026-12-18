@@ -15,7 +15,6 @@ import {
 import {
   RARITY_XP_REQ_MULT,
   ROLE_SECONDARY_BASE,
-  resolveEquipmentSuppression,
   resolveHeroProgressionSeal,
   type HeroProgressionContext,
   type SecondaryStatKey,
@@ -411,12 +410,14 @@ export function syncUnitDeaths(state: CombatState, fallbackKiller?: BattleUnit):
             if (stP && stP.allyDeathAtkBonus > 0) {
               const tracker = ally.statuses.find(s => s.kind === "__tracker" && s.name === "__allyDeathStacks")
               const stacks = tracker ? tracker.value : 0
-              const max = stP.allyDeathAtkMax || 5
+              const max = stP.allyDeathAtkMax || 6
               if (stacks < max) {
-                ally.stats.atk += stP.allyDeathAtkBonus
+                const initStats: Stats = (ally as any).__initStats ?? ally.stats
+                const atkGain = Math.max(1, Math.round(initStats.atk * (stP.allyDeathAtkBonus / 100)))
+                ally.stats.atk += atkGain
                 if (tracker) tracker.value += 1
                 else ally.statuses.push({ id: uid(), name: "__allyDeathStacks", kind: "__tracker", value: 1, turns: 9999 })
-                state.log.push({ id: uid(), text: `💢 ${ally.name} phẫn nộ! ATK +${stP.allyDeathAtkBonus} (${stacks + 1}/${max})`, kind: "status" })
+                state.log.push({ id: uid(), text: `💢 ${ally.name} phẫn nộ! +${atkGain} ATK (+${stP.allyDeathAtkBonus}% · ${stacks + 1}/${max})`, kind: "status" })
               }
             }
           }
@@ -625,6 +626,7 @@ export function computeHeroStats(
   template?: HeroTemplate,
   inventory?: GameState["inventory"],
   progression?: HeroProgressionContext,
+  itemSynergyBonus = 0,
 ): Stats {
   const tpl = template || HEROES_BY_ID[owned.templateId]
   if (!tpl) return emptyStats()
@@ -666,13 +668,13 @@ export function computeHeroStats(
   // Step 2: Equipment — flat + % base stat (statMult) + statAmplify
   // Snapshot base stats BEFORE gear so statMult and isPct innate scale off hero base
   const baseStatBeforeGear: Stats = { ...stats }
+  const gearScale = 1 + Math.max(0, itemSynergyBonus)
 
   for (const slot of ["weapon", "armor", "trinket"] as const) {
     const itemId = owned.equipment[slot]
     if (!itemId) continue
     const item = ITEMS_BY_ID[itemId]
     if (!item) continue
-    const eqSupp = progression ? resolveEquipmentSuppression(item.rarity, effectiveRarity) : 1
 
     const equippedInvUid = owned.equipmentInvUid?.[slot]
     const invEntry = inventory
@@ -683,16 +685,16 @@ export function computeHeroStats(
     const effectiveStats = invEntry?.rolledStats ?? item.stats
     const effectiveStatMult = invEntry?.rolledStatMult ?? item.statMult
 
-    // 2a. Flat stats (prefer per-instance rolledStats when available)
+    // 2a. Flat stats (prefer per-instance rolledStats when available; always 100% un-suppressed)
     if (effectiveStats) {
-      if (eqSupp < 1) {
-        const dampedStats: Partial<Stats> = {}
-        for (const [k, v] of Object.entries(effectiveStats)) {
-          if (typeof v === "number") dampedStats[k as keyof Stats] = Math.round(v * eqSupp)
-        }
-        stats = addStats(stats, dampedStats)
-      } else {
+      if (gearScale === 1) {
         stats = addStats(stats, effectiveStats)
+      } else {
+        for (const [k, v] of Object.entries(effectiveStats)) {
+          const key = k as keyof Stats
+          if (!v) continue
+          stats[key] = (stats[key] || 0) + Math.round(v * gearScale)
+        }
       }
     }
 
@@ -701,7 +703,7 @@ export function computeHeroStats(
       for (const [k, pct] of Object.entries(effectiveStatMult)) {
         const key = k as keyof Stats
         if (!pct) continue
-        stats[key] = (stats[key] || 0) + Math.round((baseStatBeforeGear[key] || 0) * pct * eqSupp)
+        stats[key] = (stats[key] || 0) + Math.round((baseStatBeforeGear[key] || 0) * pct * gearScale)
       }
     }
 
@@ -709,9 +711,9 @@ export function computeHeroStats(
     if (invEntry?.innate) {
       const { stat, value, isPct } = invEntry.innate
       if (isPct) {
-        stats[stat] = (stats[stat] || 0) + Math.round((baseStatBeforeGear[stat] || 0) * value * eqSupp)
+        stats[stat] = (stats[stat] || 0) + Math.round((baseStatBeforeGear[stat] || 0) * value * gearScale)
       } else {
-        stats[stat] = (stats[stat] || 0) + Math.round(value * eqSupp)
+        stats[stat] = (stats[stat] || 0) + Math.round(value * gearScale)
       }
     }
   }
@@ -722,9 +724,8 @@ export function computeHeroStats(
     if (!itemId) continue
     const item = ITEMS_BY_ID[itemId]
     if (!item?.passive || item.passive.kind !== "statAmplify") continue
-    const eqSupp = progression ? resolveEquipmentSuppression(item.rarity, effectiveRarity) : 1
     const p = item.passive
-    const bonus = Math.round((baseStatBeforeGear[p.baseStat] || 0) * p.pct * eqSupp)
+    const bonus = Math.round((baseStatBeforeGear[p.baseStat] || 0) * p.pct * gearScale)
     stats[p.targetStat] = (stats[p.targetStat] || 0) + bonus
   }
 
@@ -804,10 +805,11 @@ export function ownedToUnit(
   playerStatBonuses: Partial<Stats> = {},
   progression?: HeroProgressionContext,
   inventory?: GameState["inventory"],
+  itemSynergyBonus = 0,
 ): BattleUnit {
   const tpl = HEROES_BY_ID[owned.templateId]
   const seal = resolveHeroProgressionSeal(owned, tpl.rarity, progression)
-  let stats = computeHeroStats(owned, tpl, inventory, progression)
+  let stats = computeHeroStats(owned, tpl, inventory, progression, itemSynergyBonus)
   // Player stat bonuses (account-wide) only apply to player side
   // Bonuses are % of hero's own stats so they stay meaningful at all stages.
   // Each point in store = 1 unit of bonus; here 1 unit → +2% of that stat.
@@ -949,66 +951,39 @@ function pickRandom<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
 
+function clampStageUnit(v: number): number {
+  return Math.max(0, Math.min(1, v))
+}
+
+function stageBell(stage: number, start: number, peakStart: number, peakEnd: number, end: number): number {
+  if (stage < start || stage > end) return 0
+  if (stage < peakStart) return (stage - start) / Math.max(1, peakStart - start)
+  if (stage <= peakEnd) return 1
+  return (end - stage) / Math.max(1, end - peakEnd)
+}
+
 /**
- * Pick a rarity for an enemy slot based on stage thresholds:
- *
- * Common:    always available
- * Rare:      stage 5–15, chance fades from 100%→0% linearly over that range
- * Epic:      stage 10–30
- * Legendary: stage 25–50
- * Mythic:    stage 50+
- *
- * Celestial: ultra-rare special case (handled separately, see below)
+ * Pick a rarity for an enemy slot using smooth continuous curves stretched across 300 stages:
+ * Common (1–36) → Rare (4–78) → Epic (24–130) → Legendary (60–195) → Mythic (110–300+).
+ * Celestial slots ramp smoothly from Stage 45 onward without hard threshold cliffs.
  */
 function pickEnemyRarity(stage: number): Rarity {
-  // Stretched 200-stage curve so every hero tier gets room to breathe
   const weights: Record<Rarity, number> = {
-    common: 0,
-    rare: 0,
-    epic: 0,
-    legendary: 0,
-    mythic: 0,
+    common: stage < 36 ? (stage <= 4 ? 1 : 1 - (stage - 4) / 32) : 0,
+    rare: stageBell(stage, 4, 24, 44, 78),
+    epic: stageBell(stage, 24, 56, 86, 130),
+    legendary: stageBell(stage, 52, 95, 135, 185),
+    mythic: stage >= 92 ? Math.min(1, (stage - 92) / 88) : 0,
     celestial: 0,
     transcendent: 0,
     divine: 0,
     primordial: 0,
   }
 
-  // Common: stages 1-24 (fades out completely at stage 25+)
-  if (stage < 25) {
-    weights.common = stage < 10 ? 1 : Math.max(0.15, 1 - (stage - 10) / 15)
-  }
-
-  // Rare: stages 5-44 (peaks around 15-29, fades out at 45+)
-  if (stage >= 5 && stage < 45) {
-    if (stage < 20) weights.rare = (stage - 5) / 15
-    else if (stage < 30) weights.rare = 1
-    else weights.rare = 1 - (stage - 30) / 15
-  }
-
-  // Epic: stages 18-69 (peaks around 35-49, fades out at 70+)
-  if (stage >= 18 && stage < 70) {
-    if (stage < 35) weights.epic = (stage - 18) / 17
-    else if (stage < 50) weights.epic = 1
-    else weights.epic = 1 - (stage - 50) / 20
-  }
-
-  // Legendary: stages 40-109 (peaks around 60-79, fades out at 110+)
-  if (stage >= 40 && stage < 110) {
-    if (stage < 60) weights.legendary = (stage - 40) / 20
-    else if (stage < 80) weights.legendary = 1
-    else weights.legendary = 1 - (stage - 80) / 30
-  }
-
-  // Mythic: stages 70+ (ramps in from 70 -> 105, then stays dominant alongside Celestial)
-  if (stage >= 70) {
-    weights.mythic = Math.min(1, (stage - 70) / 35)
-  }
-
-  // Normalize and roll
   const entries = (["common", "rare", "epic", "legendary", "mythic"] as Rarity[]).filter(
-    (r) => weights[r] > 0
+    (r) => weights[r] > 0,
   )
+  if (entries.length === 0) return "common"
   const total = entries.reduce((s, r) => s + weights[r], 0)
   const roll = Math.random() * total
   let acc = 0
@@ -1019,56 +994,37 @@ function pickEnemyRarity(stage: number): Rarity {
   return entries[entries.length - 1]
 }
 
-/**
- * How many celestial enemies can appear in one battle, by stage (200-stage curve):
- *   stage < 100   → max 1
- *   stage 100–139 → max 2
- *   stage 140–179 → max 3
- *   stage 180+    → max 4
- */
 function celestialMaxCount(stage: number): number {
-  if (stage >= 180) return 4
-  if (stage >= 140) return 3
-  if (stage >= 100) return 2
+  if (stage >= 245) return 4
+  if (stage >= 180) return 3
+  if (stage >= 115) return 2
   return 1
 }
 
 /**
- * Probability that a single slot gets replaced by a celestial enemy:
- *   stage < 100   → 0.5% flat (ultra rare surprise)
- *   stage 100–199 → ramps smoothly from 10% up to 45%
- *   stage 200+    → 50%
+ * Continuous per-stage Celestial appearance probability (no Stage-100 spike):
+ * 0% before Stage 45, ramping linearly up to 55% per slot at Stage 300.
  */
 function celestialChance(stage: number): number {
-  if (stage >= 200) return 0.50
-  if (stage >= 100) {
-    return 0.10 + ((stage - 100) / 100) * 0.35
-  }
-  return 0.005
+  if (stage < 45) return 0
+  return Math.min(0.55, ((stage - 45) / 255) * 0.55)
 }
 
-// ── Enemy Blessing/Pact generation (stretched across 200 stages) ─────────────
+// ── Enemy Blessing/Pact generation (smooth continuous 300-stage curve) ─────────────
 function enemyBlessingChance(stage: number): number {
-  if (stage < 8)   return 0.00  // tầng 1-7: chưa có phúc/kèo
-  if (stage < 18)  return 0.08
-  if (stage < 35)  return 0.16
-  if (stage < 55)  return 0.28
-  if (stage < 80)  return 0.42
-  if (stage < 110) return 0.58
-  if (stage < 140) return 0.72
-  if (stage < 170) return 0.85
-  return 0.95
+  if (stage < 8) return 0
+  return Math.min(0.95, ((stage - 8) / 260) * 0.95)
 }
 
-// [tier1, tier2, tier3] weights — low stages only Tier 1; late stages mostly Tier 3
+// Continuous [tier1, tier2, tier3] blend across Stages 8..280 (no step cliffs)
 function enemyBlessingTierWeights(stage: number): [number, number, number] {
-  if (stage < 30)  return [100,  0,  0]
-  if (stage < 60)  return [ 75, 22,  3]
-  if (stage < 90)  return [ 50, 38, 12]
-  if (stage < 120) return [ 25, 48, 27]
-  if (stage < 150) return [ 10, 40, 50]
-  if (stage < 180) return [  3, 27, 70]
-  return                  [  0, 10, 90]
+  const t = clampStageUnit((stage - 15) / 255)
+  const w1 = Math.max(0, 1 - t * 1.45)
+  const w2 = Math.max(0, 1 - Math.abs(t - 0.45) * 1.8)
+  const w3 = Math.max(0, (t - 0.12) * 1.25)
+  const sum = w1 + w2 + w3
+  if (sum <= 0) return [1, 0, 0]
+  return [w1, w2, w3]
 }
 
 function pickBlessingTier(stage: number): 1 | 2 | 3 {
@@ -1160,8 +1116,35 @@ function pickHeroByRarityAndRole(
   return { tpl: preferUniqueAndOrigin(fallbackPool), isCelestial: false }
 }
 
+function pickEnemyMainCount(stage: number): number {
+  if (stage <= 3) return 2
+  if (stage <= 7) return Math.random() < (stage - 3) / 5 ? 3 : 2
+  if (stage <= 12) return 3
+  if (stage <= 18) return Math.random() < (stage - 12) / 7 ? 4 : 3
+  if (stage <= 25) return 4
+  if (stage <= 32) return Math.random() < (stage - 25) / 8 ? 5 : 4
+  return 5
+}
+
+function computeEnemySkillLevels(stage: number, slotIndex: number, maxLevel = 5): [number, number, number] {
+  const maxBudget = maxLevel * 3
+  const slotBias = ((slotIndex % 3) - 1) * 0.35
+  const budget = Math.max(3, Math.min(maxBudget, Math.round(3 + ((Math.max(1, stage) - 1) / 270) * 12 + slotBias)))
+  const lvls: [number, number, number] = [1, 1, 1]
+  let rem = budget - 3
+  let idx = 0
+  while (rem > 0) {
+    if (lvls[idx] < maxLevel) {
+      lvls[idx]++
+      rem--
+    }
+    idx = (idx + 1) % 3
+  }
+  return lvls
+}
+
 function buildEnemyTeamCandidate(stage: number): OwnedHero[] {
-  const count = Math.min(5, 2 + Math.floor(stage / 3))
+  const count = pickEnemyMainCount(stage)
   const enemyLevel = Math.max(1, Math.floor(stage * 0.9))
 
   const celestialHeroes = HEROES.filter((h) => h.rarity === "celestial")
@@ -1181,14 +1164,6 @@ function buildEnemyTeamCandidate(stage: number): OwnedHero[] {
   const usedBlessingIds = new Set<string>()
   const usedTemplateIds = new Set<string>()
   const originCounts = new Map<string, number>()
-
-  const enemySkillLv = Math.min(5,
-    stage >= 150 ? 5 :
-    stage >= 100 ? 4 :
-    stage >= 60 ? 3 :
-    stage >= 25 ? 2 : 1
-  ) as 1 | 2 | 3 | 4 | 5
-  const skillLevels: [number, number, number] = [enemySkillLv, enemySkillLv, enemySkillLv]
 
   for (let i = 0; i < count; i++) {
     const slotsLeft = count - i
@@ -1244,7 +1219,7 @@ function buildEnemyTeamCandidate(stage: number): OwnedHero[] {
       templateId: tpl.id,
       level: enemyLevel,
       xp: 0,
-      skillLevels,
+      skillLevels: computeEnemySkillLevels(stage, i, 5),
       equipment: generateEnemyEquipment(stage, tpl.role),
       ...(blessingPactId ? { blessingPactId } : {}),
     })
@@ -1254,7 +1229,7 @@ function buildEnemyTeamCandidate(stage: number): OwnedHero[] {
 
 /**
  * Compute real combat power score of an enemy team from actual computed stats,
- * effective HP (with DEF/RES), effective DPS (ATK/MAG + crit + SPD), blessings, and origin synergies.
+ * effective HP (with DEF/RES), effective DPS (ATK/MAG + crit + SPD), blessings, skill levels, and origin synergies.
  */
 export function computeEnemyTeamPower(team: OwnedHero[]): number {
   let sum = 0
@@ -1268,8 +1243,9 @@ export function computeEnemyTeamPower(team: OwnedHero[]): number {
     const offense = Math.max(s.atk ?? 0, s.mag ?? 0)
     const critMult = 1 + ((s.crit ?? 0) / 100) * Math.max(0, ((s.critDmg ?? 150) - 100) / 100)
     const effDps = offense * critMult * ((s.spd ?? 100) / 100)
+    const skillBonus = 1 + ((unit.skillLevels ?? [1, 1, 1]).reduce((a, b) => a + b, 0) - 3) * 0.015
     const blessBonus = unit.blessingPactId ? effDps * 0.3 + 100 : 0
-    sum += effHp * 0.18 + effDps * 1.55 + blessBonus
+    sum += (effHp * 0.18 + effDps * 1.55) * skillBonus + blessBonus
   }
   const syn = computeSynergies(tpls).length
   return Math.round(sum * (1 + syn * 0.05))
@@ -1297,13 +1273,13 @@ function scoreTeamCohesion(team: OwnedHero[]): number {
 }
 
 /**
- * Balanced dynamic enemy team generator (no fixed seed).
- * Generates a pool of candidate teams, scores their REAL combat power via computeEnemyTeamPower,
- * computes the trimmed median target power for this stage, and picks a well-composed team
- * tightly inside the target band — eliminating both weak reroll exploits and unfair 20x+ spikes.
+ * Balanced dynamic enemy team generator (smooth 300-stage curve).
+ * Generates a pool of candidate teams, computes the trimmed median target power for this stage,
+ * and picks a well-composed team inside a tight stage-adaptive band so stage N+1 progresses smoothly
+ * without sudden spikes or endgame RNG whiplash.
  */
 export function generateEnemyTeam(stage: number): OwnedHero[] {
-  const sampleCount = stage >= 15 ? 14 : 8
+  const sampleCount = stage >= 20 ? 36 : 20
   const candidates: { team: OwnedHero[]; power: number; cohesion: number }[] = []
   for (let i = 0; i < sampleCount; i++) {
     const team = buildEnemyTeamCandidate(stage)
@@ -1313,18 +1289,16 @@ export function generateEnemyTeam(stage: number): OwnedHero[] {
       cohesion: scoreTeamCohesion(team),
     })
   }
-  // Sort by real power and take the central trimmed median as the fair stage benchmark
   candidates.sort((a, b) => a.power - b.power)
-  const trim = Math.floor(candidates.length * 0.2)
+  const trim = Math.floor(candidates.length * 0.3)
   const core = candidates.slice(trim, Math.max(trim + 1, candidates.length - trim))
-  const targetPower = core[Math.floor(core.length / 2)].power
+  const targetPower = core.reduce((s, c) => s + c.power, 0) / core.length
 
-  // Narrow band around target power: prefer ±12%, strongly rewarding balanced team cohesion
+  const bandPct = stage >= 100 ? 0.055 : stage >= 35 ? 0.075 : 0.09
   const inBand = candidates.filter(
-    (c) => c.power >= targetPower * 0.88 && c.power <= targetPower * 1.12
+    (c) => c.power >= targetPower * (1 - bandPct) && c.power <= targetPower * (1 + bandPct),
   )
   if (inBand.length > 0) {
-    // Pick the most cohesive team inside the fair ±12% band (with slight randomness on ties)
     inBand.sort((a, b) => {
       if (b.cohesion !== a.cohesion) return b.cohesion - a.cohesion
       return Math.abs(a.power - targetPower) - Math.abs(b.power - targetPower)
@@ -1332,30 +1306,26 @@ export function generateEnemyTeam(stage: number): OwnedHero[] {
     return inBand[0].team
   }
 
-  // Fallback: closest candidate to targetPower
   candidates.sort((a, b) => Math.abs(a.power - targetPower) - Math.abs(b.power - targetPower))
   return candidates[0].team
 }
 
 /**
- * Sinh tướng dự bị cho kẻ địch (đồng bộ cấp theo đường cong 200 ải và đồ chuẩn theo vai trò).
+ * Sinh tướng dự bị cho kẻ địch theo đường cong mượt 300 ải.
  */
 export function generateEnemyReserve(stage: number): OwnedHero[] {
-  if (stage < 5) return []
-  const chance = stage >= 40 ? 0.85 : stage >= 20 ? 0.65 : 0.45
+  if (stage < 10) return []
+  const chance = Math.min(0.92, (stage - 9) / 110)
   if (Math.random() > chance) return []
 
-  const maxReserve = stage >= 40 ? 3 : stage >= 20 ? 2 : 1
-  const count = Math.floor(Math.random() * maxReserve) + 1
+  const p2 = clampStageUnit((stage - 35) / 75)
+  const p3 = clampStageUnit((stage - 95) / 95)
+  const count = 1 + (Math.random() < p2 ? 1 : 0) + (Math.random() < p3 ? 1 : 0)
+
   const enemyLevel = Math.max(1, Math.floor(stage * 0.9))
   const celestialHeroes = HEROES.filter((h) => h.rarity === "celestial")
   const maxCelestials = Math.min(1, celestialMaxCount(stage))
   const celChance = celestialChance(stage) * 0.5
-
-  const enemySkillLv = Math.min(4,
-    stage >= 120 ? 4 : stage >= 70 ? 3 : stage >= 30 ? 2 : 1
-  ) as 1 | 2 | 3 | 4 | 5
-  const skillLevels: [number, number, number] = [enemySkillLv, enemySkillLv, enemySkillLv]
 
   const reserve: OwnedHero[] = []
   const usedTemplateIds = new Set<string>()
@@ -1377,7 +1347,7 @@ export function generateEnemyReserve(stage: number): OwnedHero[] {
       templateId: tpl.id,
       level: enemyLevel,
       xp: 0,
-      skillLevels,
+      skillLevels: computeEnemySkillLevels(stage, i + 5, 4),
       equipment: generateEnemyEquipment(stage, tpl.role),
     })
   }
@@ -1387,6 +1357,42 @@ export function generateEnemyReserve(stage: number): OwnedHero[] {
 // ============================================================
 // Combat state setup
 // ============================================================
+
+export function applySkillTreeToPlayerUnit(u: BattleUnit, stp: SkillTreePassives): BattleUnit {
+  const totalAtkPct = stp.atkPct + (stp.teamAtkPct ?? 0)
+  const totalMagPct = stp.magPct + (stp.teamMagPct ?? 0)
+  const totalHpPct  = stp.hpPct  + (stp.teamHpPct  ?? 0)
+  u.stats = {
+    ...u.stats,
+    hp:        Math.round(u.stats.hp  * (1 + totalHpPct)),
+    atk:       Math.round(u.stats.atk * (1 + totalAtkPct)),
+    mag:       Math.round(u.stats.mag * (1 + totalMagPct)),
+    def:       Math.round(u.stats.def * (1 + stp.defPct)),
+    res:       Math.round(u.stats.res * (1 + stp.defPct * 0.5)),
+    critDmg:   u.stats.critDmg + stp.critDmgBonus,
+    lifesteal: u.stats.lifesteal + stp.lifeStealBonus,
+    eva:       u.stats.eva + stp.evaBonus,
+  }
+  u.hpMax = u.stats.hp
+  u.hp = u.hpMax
+  // Spellblade: add % of MAG to ATK
+  if (stp.spellbladeBonus > 0) {
+    u.stats.atk = Math.round(u.stats.atk + u.stats.mag * stp.spellbladeBonus)
+  }
+  // Starting energy bonus
+  if (stp.startEnergyBonus > 0) {
+    u.energy = Math.min(u.energyMax, u.energy + stp.startEnergyBonus)
+  }
+  // Shield at battle start (% of hpMax)
+  if ((stp.shieldPct ?? 0) > 0) {
+    u.statuses.push({ id: uid(), name: "Khiên Kỹ Năng", kind: "shield", value: stp.shieldPct, turns: 999 })
+  }
+  // Regen per turn
+  if ((stp.regenPct ?? 0) > 0) {
+    u.statuses.push({ id: uid(), name: "Tái Sinh Kỹ Năng", kind: "regen", value: stp.regenPct, turns: 999 })
+  }
+  return u
+}
 
 export function buildCombatState(state: GameState): CombatState {
   const stage = state.currentStage
@@ -1431,48 +1437,19 @@ export function buildCombatState(state: GameState): CombatState {
 
   const playerUnits = playerOwned
     .map((o, i) => {
-      const u = { ...ownedToUnit(o, "player", playerBonuses, progression, state.inventory), row: playerRows[i], slotIndex: i }
-      // Apply individual + team % stat bonuses from skill tree
-      const totalAtkPct = stp.atkPct + (stp.teamAtkPct ?? 0)
-      const totalMagPct = stp.magPct + (stp.teamMagPct ?? 0)
-      const totalHpPct  = stp.hpPct  + (stp.teamHpPct  ?? 0)
-      u.stats = {
-        ...u.stats,
-        atk:       Math.round(u.stats.atk  * (1 + totalAtkPct)),
-        mag:       Math.round(u.stats.mag  * (1 + totalMagPct)),
-        def:       Math.round(u.stats.def  * (1 + stp.defPct)),
-        res:       Math.round(u.stats.res  * (1 + stp.defPct * 0.5)),
-        critDmg:   u.stats.critDmg + stp.critDmgBonus,
-        lifesteal: u.stats.lifesteal + stp.lifeStealBonus,
-        eva:       u.stats.eva + stp.evaBonus,
-      }
-      u.hpMax = Math.round(u.hpMax * (1 + totalHpPct))
-      u.hp = u.hpMax
-      // Spellblade: add % of MAG to ATK
-      if (stp.spellbladeBonus > 0) {
-        u.stats.atk = Math.round(u.stats.atk + u.stats.mag * stp.spellbladeBonus)
-      }
-      // Starting energy bonus
-      if (stp.startEnergyBonus > 0) {
-        u.energy = Math.min(u.energyMax, u.energy + stp.startEnergyBonus)
-      }
-      // Shield at battle start (% of hpMax)
-      if ((stp.shieldPct ?? 0) > 0) {
-        u.statuses.push({ id: uid(), name: "Khiên Kỹ Năng", kind: "shield", value: stp.shieldPct, turns: 999 })
-      }
-      // Regen per turn
-      if ((stp.regenPct ?? 0) > 0) {
-        u.statuses.push({ id: uid(), name: "Tái Sinh Kỹ Năng", kind: "regen", value: stp.regenPct, turns: 999 })
-      }
-      return u
+      const u = { ...ownedToUnit(o, "player", playerBonuses, progression, state.inventory, stp.itemSynergyBonus ?? 0), row: playerRows[i], slotIndex: i }
+      return applySkillTreeToPlayerUnit(u, stp)
     })
     .map((u) => applySynergyToUnit(u, playerSyn))
 
-  // Enemy stat bonus scales with stage — mirrors player's % system so
-  // every tầng feels meaningfully harder. Each stat gets +4% per "tier"
-  // where tier = floor(stage / 5). Caps at +160% (tier 40 = stage 200).
-  const enemyStatTier = Math.min(40, Math.floor(stage / 5))
-  const enemyPctBonus = enemyStatTier * 0.04   // 0% at stage 0 → +160% at stage 200
+  // Continuous per-stage enemy stat scaling (no 5-stage cliff jumps, scales smoothly across 300+ stages):
+  // +1.25%/stage for Stages 1–100 (+125% at S100), +1.45%/stage for 101–300 (+415% at S300), +1.0%/stage past 300.
+  const enemyPctBonus =
+    stage <= 100
+      ? stage * 0.0125
+      : stage <= 300
+        ? 1.25 + (stage - 100) * 0.0145
+        : 4.15 + (stage - 300) * 0.01
 
   const enemyUnits = enemyOwned
     .map((o, i) => {
@@ -1480,19 +1457,19 @@ export function buildCombatState(state: GameState): CombatState {
       const autoRow: BattleRow = tpl?.range === "melee" ? "front" : "back"
       const unit = { ...ownedToUnit(o, "enemy"), slotIndex: i }
       // Apply stage-scaling % bonus to enemy stats
-      // Only scale raw power stats + spd (at half rate). Never scale crit/critDmg/acc/lifesteal
-      // — those are already set by hero base and should not inflate unboundedly with stage.
+      // Only scale core combat stats (atk/mag/def/res/hp). Never scale spd/crit/critDmg/acc/lifesteal
+      // — those should keep hero base + gear + synergy values without inflating with stage.
       if (enemyPctBonus > 0) {
         unit.stats = {
           ...unit.stats,
+          hp:  Math.round(unit.stats.hp  * (1 + enemyPctBonus)),
           atk: Math.round(unit.stats.atk * (1 + enemyPctBonus)),
           mag: Math.round(unit.stats.mag * (1 + enemyPctBonus)),
           def: Math.round(unit.stats.def * (1 + enemyPctBonus)),
           res: Math.round(unit.stats.res * (1 + enemyPctBonus)),
-          spd: Math.round(unit.stats.spd * (1 + enemyPctBonus * 0.5)), // spd tăng chậm hơn
-          // crit, critDmg, acc, lifesteal: KHÔNG scale — tránh enemy crit 300%+ ở tầng cao
+          // spd, crit, critDmg, acc, lifesteal: KHÔNG scale theo tầng
         }
-        unit.hpMax = Math.round(unit.hpMax * (1 + enemyPctBonus))
+        unit.hpMax = unit.stats.hp
         unit.hp = unit.hpMax
       }
       // BALANCE FIX: Giảm từ x2 xuống x1.65 — x2 quá mạnh kết hợp với high-scale true damage skills
@@ -1548,12 +1525,13 @@ export function buildCombatState(state: GameState): CombatState {
     for (const u of enemyUnits) {
       u.stats = {
         ...u.stats,
+        hp:  Math.round(u.stats.hp  * enemyHpMult),
         atk: Math.round(u.stats.atk * enemyAtkMult),
         mag: Math.round(u.stats.mag * enemyAtkMult),
         def: Math.round(u.stats.def * enemyDefMult),
         res: Math.round(u.stats.res * enemyDefMult),
       }
-      u.hpMax = Math.round(u.hpMax * enemyHpMult)
+      u.hpMax = u.stats.hp
       u.hp = u.hpMax
     }
 
@@ -1613,8 +1591,8 @@ export function buildCombatState(state: GameState): CombatState {
   const reserveRows: BattleRow[] = (state.teamReserveRows ?? [])
   const reserveUnits: BattleUnit[] = reserveOwned.map((o, i) => {
     const row = reserveRows[i] ?? (HEROES_BY_ID[o.templateId]?.range === "melee" ? "front" : "back")
-    const unit = { ...ownedToUnit(o, "player", playerBonuses, progression, state.inventory), row: row as BattleRow }
-    return applySynergyToUnit(unit, playerSyn)
+    const unit = { ...ownedToUnit(o, "player", playerBonuses, progression, state.inventory, stp.itemSynergyBonus ?? 0), row: row as BattleRow }
+    return applySynergyToUnit(applySkillTreeToPlayerUnit(unit, stp), playerSyn)
   })
 
   // ── Build enemy reserve units ──
@@ -1626,13 +1604,13 @@ export function buildCombatState(state: GameState): CombatState {
     if (enemyPctBonus > 0) {
       unit.stats = {
         ...unit.stats,
+        hp:  Math.round(unit.stats.hp  * (1 + enemyPctBonus)),
         atk: Math.round(unit.stats.atk * (1 + enemyPctBonus)),
         mag: Math.round(unit.stats.mag * (1 + enemyPctBonus)),
         def: Math.round(unit.stats.def * (1 + enemyPctBonus)),
         res: Math.round(unit.stats.res * (1 + enemyPctBonus)),
-        spd: Math.round(unit.stats.spd * (1 + enemyPctBonus * 0.5)),
       }
-      unit.hpMax = Math.round(unit.hpMax * (1 + enemyPctBonus))
+      unit.hpMax = unit.stats.hp
       unit.hp = unit.hpMax
     }
     // FIX: đồng bộ với main enemy (×1.65 thay vì ×2)
@@ -1683,12 +1661,6 @@ export function buildCombatState(state: GameState): CombatState {
   // Fire onBattleStart for all units — players AND enemies with blessings/pacts
   for (const u of all) {
     fireHook("onBattleStart", cs, u)
-  }
-  // Skill tree: cooldown reduction on player units
-  if (stp.ultimateCdReduce > 0) {
-    for (const u of cs.units.filter(u => u.side === "player")) {
-      u.cooldowns = u.cooldowns.map(cd => Math.max(0, cd - stp.ultimateCdReduce)) as [number, number, number]
-    }
   }
   return cs
 }
@@ -4525,7 +4497,9 @@ export function performSkill(
 
   // Cooldown & post-skill logic only for primary (non-echo) casts
   if (!isEcho) {
-    caster.cooldowns[skillIndex] = customCdOverride !== null ? customCdOverride : skill.cooldown
+    const baseCd = customCdOverride !== null ? customCdOverride : skill.cooldown
+    const cdReduce = caster.side === "player" ? (_getSkillTreePassives(caster)?.ultimateCdReduce ?? 0) : 0
+    caster.cooldowns[skillIndex] = baseCd > 0 ? Math.max(1, baseCd - cdReduce) : 0
 
     // p_void_sovereign: Ultimate gains +1 cooldown
     if (skill.ultimate && caster.statuses.some(s => s.name === "__void_sovereign_penalty")) {
